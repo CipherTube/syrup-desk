@@ -914,7 +914,17 @@ function createSyrup(ctx, options) {
     if (!ctx) return Promise.resolve(false);
     if (ctx.state === 'running') return Promise.resolve(true);
     if (!resumePromise) {
+      // A device with no audio output can leave resume() pending forever. Do not hang the desk.
+      var settled = false;
+      setTimeout(function () {
+        if (settled) return;
+        settled = true;
+        resumePromise = null;
+        chipState();
+        status('audio did not start: this device reports no working output. try headphones or another browser.');
+      }, 1500);
       resumePromise = ctx.resume().then(function () {
+        settled = true;
         resumePromise = null;
         chipState();
         if (ctx.state !== 'running') {
@@ -922,6 +932,7 @@ function createSyrup(ctx, options) {
         }
         return ctx.state === 'running';
       }).catch(function (err) {
+        settled = true;
         resumePromise = null;
         chipState();
         status('could not start audio: ' + (err && err.message ? err.message : 'unknown error'));
