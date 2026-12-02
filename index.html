@@ -901,12 +901,36 @@ function createSyrup(ctx, options) {
     pushAll();
     engine.setPreset(key);
     engine.crossfade(0.5);
-    if (ctx.state === 'suspended') { ctx.resume(); }
+    resumeAudio();
     chipState();
     if (levelsTimer) clearInterval(levelsTimer);
     levelsTimer = setInterval(drawMeters, 90);
     return engine;
   }
+  // A context created inside a gesture still starts suspended in Chrome and Safari.
+  // Nothing is audible until resume() resolves, so every audible action awaits this.
+  var resumePromise = null;
+  function resumeAudio() {
+    if (!ctx) return Promise.resolve(false);
+    if (ctx.state === 'running') return Promise.resolve(true);
+    if (!resumePromise) {
+      resumePromise = ctx.resume().then(function () {
+        resumePromise = null;
+        chipState();
+        if (ctx.state !== 'running') {
+          status('the browser blocked audio. click anywhere on the desk, then press play again.');
+        }
+        return ctx.state === 'running';
+      }).catch(function (err) {
+        resumePromise = null;
+        chipState();
+        status('could not start audio: ' + (err && err.message ? err.message : 'unknown error'));
+        return false;
+      });
+    }
+    return resumePromise;
+  }
+
   // ---------------- mixer strips
   function buildStrips() {
     var host = $('strips');
@@ -1063,6 +1087,13 @@ function createSyrup(ctx, options) {
     };
   }
 
+  // Browsers only unlock audio inside a gesture. Catch the first one anywhere on the desk.
+  ['pointerdown', 'keydown', 'touchstart'].forEach(function (evt) {
+    document.addEventListener(evt, function () {
+      if (ctx && ctx.state !== 'running') resumeAudio();
+    }, true);
+  });
+
   function wireTransport() {
     $('play').onclick = function () {
       ensureAudio();
@@ -1070,15 +1101,18 @@ function createSyrup(ctx, options) {
       if (engine.state.playing) {
         engine.stop(); $('play').textContent = 'play'; $('play').classList.add('primary'); status('stopped');
       } else {
-        engine.start(); $('play').textContent = 'stop'; $('play').classList.remove('primary');
-        var p = engine.presets[key];
-        status(p.name + ' · ' + engine.state.bpm + ' bpm · screw ' + engine.state.screw + ' st');
+        resumeAudio().then(function (running) {
+          if (!running) { chipState(); return; }
+          engine.start(); $('play').textContent = 'stop'; $('play').classList.remove('primary');
+          var p = engine.presets[key];
+          status(p.name + ' · ' + engine.state.bpm + ' bpm · screw ' + engine.state.screw + ' st');
+        });
       }
     };
-    $('tapetop') && ($('tapetop').onclick = function () { ensureAudio(); engine && engine.tapeStop(0.5); });
-    $('stutter').onclick = function () { ensureAudio(); engine && engine.stutter(3); };
-    $('testtone').onclick = function () { ensureAudio(); engine && engine.testToneDirect(0.9); status('tone sent straight to the output'); };
-    $('scratchnudge').onclick = function () { ensureAudio(); engine && engine.scratch('A', 0.7); };
+    $('tapetop') && ($('tapetop').onclick = function () { ensureAudio(); resumeAudio().then(function (r) { r && engine && engine.tapeStop(0.5); }); });
+    $('stutter').onclick = function () { ensureAudio(); resumeAudio().then(function (r) { r && engine && engine.stutter(3); }); };
+    $('testtone').onclick = function () { ensureAudio(); resumeAudio().then(function (r) { if (!r) return; engine && engine.testToneDirect(0.9); status('tone sent straight to the output'); }); };
+    $('scratchnudge').onclick = function () { ensureAudio(); resumeAudio().then(function (r) { r && engine && engine.scratch('A', 0.7); }); };
 
     $('bpm').oninput = function (e) {
       var v = Number(e.target.value);
